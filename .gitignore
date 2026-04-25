@@ -26,10 +26,14 @@ frontend/dist/
 frontend/.env
 backend/.env
 
-# Vercel / IDE
+# Vercel / IDE / agent
 .vercel
 .idea
 .vscode
+.claude
+
+# TypeScript incremental build cache
+*.tsbuildinfo
 
 # Misc
 *.log

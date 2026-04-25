@@ -14,6 +14,7 @@ class AuthenticatedUser:
     id: str
     email: str | None
     full_name: str
+    university: str | None = None
 
     @property
     def avatar_label(self) -> str:
@@ -58,9 +59,11 @@ async def get_current_user(
     metadata = payload.get("user_metadata") or {}
     email = payload.get("email")
     full_name = metadata.get("full_name") or (email.split("@")[0] if email else "BiomedConnect User")
+    university = (metadata.get("university") or "").strip() or None
 
     return AuthenticatedUser(
         id=payload["id"],
         email=email,
         full_name=full_name,
+        university=university,
     )

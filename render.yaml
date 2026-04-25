@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: biomedconnect-api
+    name: bme-hub-api
     env: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt

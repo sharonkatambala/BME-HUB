@@ -343,3 +343,195 @@ async def generate_ai_reply(chat_messages: list[dict], mode: str) -> str:
         )
 
     return content
+
+
+async def generate_quiz(text: str, *, n_questions: int = 5) -> list[dict]:
+    """Generate multiple-choice quiz questions from biomedical study text.
+
+    Returns a list of dicts: {question, options[4], correct_index, explanation}.
+    Uses Groq's JSON-object response_format for structured output.
+    """
+    settings = get_settings()
+    if not settings.groq_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The server is missing its Groq API key.",
+        )
+
+    snippet = (text or "").strip()
+    if not snippet:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No source text provided.")
+    if len(snippet) > 8000:
+        snippet = snippet[:8000] + "…"
+
+    n_questions = max(3, min(10, n_questions))
+
+    llm_messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are a biomedical engineering tutor creating a multiple-choice quiz "
+                "for a fellow student. Output ONLY valid JSON in the exact shape:\n"
+                "{\n"
+                '  "questions": [\n'
+                '    {"question": "…", "options": ["A", "B", "C", "D"], "correct_index": 0, "explanation": "…"}\n'
+                "  ]\n"
+                "}\n"
+                "Rules:\n"
+                f"- Generate exactly {n_questions} questions\n"
+                "- Each question must have exactly 4 options\n"
+                "- correct_index is 0-based (0..3)\n"
+                "- Cover the most important concepts\n"
+                "- Make distractors plausible but clearly wrong\n"
+                "- Keep explanations under 40 words and educational"
+            ),
+        },
+        {"role": "user", "content": f"Source material:\n\n{snippet}"},
+    ]
+
+    async with httpx.AsyncClient(timeout=settings.request_timeout_seconds) as client:
+        response = await client.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {settings.groq_api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": settings.groq_model,
+                "messages": llm_messages,
+                "temperature": 0.5,
+                "max_tokens": 2000,
+                "response_format": {"type": "json_object"},
+            },
+        )
+
+    if response.status_code >= 400:
+        try:
+            payload = response.json()
+            detail = payload.get("error", {}).get("message") or f"Groq request failed ({response.status_code})."
+        except ValueError:
+            detail = f"Groq request failed ({response.status_code})."
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
+
+    payload = response.json()
+    content = payload.get("choices", [{}])[0].get("message", {}).get("content")
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The AI provider returned an empty quiz.",
+        )
+
+    import json as _json
+    try:
+        parsed = _json.loads(content)
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The AI provider returned malformed quiz JSON.",
+        )
+
+    questions = parsed.get("questions") if isinstance(parsed, dict) else None
+    if not isinstance(questions, list) or not questions:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The AI provider returned an empty question list.",
+        )
+
+    cleaned: list[dict] = []
+    for q in questions:
+        if not isinstance(q, dict):
+            continue
+        question = str(q.get("question", "")).strip()
+        options = q.get("options", [])
+        correct_index = q.get("correct_index", 0)
+        explanation = str(q.get("explanation", "")).strip()
+        if not (
+            question
+            and isinstance(options, list)
+            and len(options) == 4
+            and isinstance(correct_index, int)
+            and 0 <= correct_index <= 3
+        ):
+            continue
+        cleaned.append(
+            {
+                "question": question,
+                "options": [str(o).strip() for o in options],
+                "correct_index": correct_index,
+                "explanation": explanation,
+            }
+        )
+
+    if not cleaned:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The AI provider didn't return usable questions.",
+        )
+
+    return cleaned
+
+
+async def summarize_text(text: str, *, max_words: int = 220) -> str:
+    """Generate an AI summary for arbitrary biomedical-related text (e.g. note descriptions).
+
+    Uses the same Groq backend; bypasses the chat domain-classifier since the calling route
+    already enforces ownership and biomedical scope by virtue of being a Notes feature.
+    """
+    settings = get_settings()
+    if not settings.groq_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The server is missing its Groq API key.",
+        )
+
+    snippet = text.strip()
+    if not snippet:
+        return ""
+    if len(snippet) > 8000:
+        snippet = snippet[:8000] + "…"
+
+    llm_messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "system",
+            "content": (
+                f"You are summarising a biomedical engineering study note for a fellow student. "
+                f"Produce a clear, structured summary in under {max_words} words. "
+                "Use short markdown headings and bullet points. Highlight the key concepts, "
+                "any equations or formulas, and the practical significance."
+            ),
+        },
+        {"role": "user", "content": snippet},
+    ]
+
+    async with httpx.AsyncClient(timeout=settings.request_timeout_seconds) as client:
+        response = await client.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {settings.groq_api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": settings.groq_model,
+                "messages": llm_messages,
+                "temperature": 0.4,
+                "max_tokens": 700,
+            },
+        )
+
+    if response.status_code >= 400:
+        try:
+            payload = response.json()
+            detail = payload.get("error", {}).get("message") or f"Groq request failed ({response.status_code})."
+        except ValueError:
+            detail = f"Groq request failed ({response.status_code})."
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
+
+    payload = response.json()
+    content = payload.get("choices", [{}])[0].get("message", {}).get("content")
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The AI provider returned an empty summary.",
+        )
+    return content

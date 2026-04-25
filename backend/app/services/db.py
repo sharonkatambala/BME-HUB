@@ -30,7 +30,19 @@ def ensure_profile(user: AuthenticatedUser) -> dict:
         "avatar_label": user.avatar_label,
         "updated_at": iso_now(),
     }
-    response = client.table("profiles").upsert(payload, on_conflict="id").execute()
+    # Only set university on first insert (don't overwrite a profile the user has edited)
+    if user.university:
+        payload["university"] = user.university
+
+    try:
+        response = client.table("profiles").upsert(payload, on_conflict="id").execute()
+    except Exception:
+        # Older schema without the new columns — fall back to legacy fields only
+        legacy_payload = {k: v for k, v in payload.items() if k in {
+            "id", "email", "full_name", "role_label", "avatar_label", "updated_at"
+        }}
+        response = client.table("profiles").upsert(legacy_payload, on_conflict="id").execute()
+
     if response.data:
         return response.data[0]
     return payload

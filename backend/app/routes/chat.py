@@ -9,6 +9,8 @@ from app.schemas import (
     ChatResponse,
     ChatSummary,
     DeleteChatResponse,
+    InlineChatRequest,
+    InlineChatResponse,
     UpdateChatRequest,
 )
 from app.services.ai import classify_domain_relevance, generate_ai_reply, get_simple_response
@@ -113,3 +115,28 @@ async def chat(request: ChatRequest, current_user: AuthenticatedUser = Depends(g
         chat=ChatSummary(**updated_chat),
         assistant_message=ChatMessage(**assistant_message),
     )
+
+
+@router.post("/chat/inline", response_model=InlineChatResponse)
+async def chat_inline(
+    request: InlineChatRequest,
+    _: AuthenticatedUser = Depends(get_current_user),
+) -> InlineChatResponse:
+    """Ephemeral one-shot chat for the floating AI panel.
+
+    Same domain-classifier and AI logic as `/api/chat`, but never creates a chat
+    record or saves messages. The caller (slide-over panel) keeps the conversation
+    in local React state only, so it doesn't pollute the user's recents list.
+    """
+    history = [{"role": m.role, "content": m.content} for m in request.history]
+    messages_for_model = history + [{"role": "user", "content": request.message}]
+
+    simple_reply = get_simple_response(request.message)
+    if simple_reply:
+        return InlineChatResponse(content=simple_reply)
+
+    if not await classify_domain_relevance(messages_for_model):
+        return InlineChatResponse(content=build_off_topic_response())
+
+    content = await generate_ai_reply(messages_for_model, "general")
+    return InlineChatResponse(content=content)

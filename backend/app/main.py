@@ -2,10 +2,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.middleware import RateLimitMiddleware
 from app.routes.auth import router as auth_router
 from app.routes.chat import router as chat_router
 from app.routes.health import router as health_router
 from app.routes.community import router as community_router
+from app.routes.notes import router as notes_router
+from app.routes.feed import router as feed_router
+from app.routes.messages import router as messages_router
 
 settings = get_settings()
 
@@ -19,8 +23,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RateLimitMiddleware)
 
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(chat_router)
 app.include_router(community_router)
+app.include_router(notes_router)
+app.include_router(feed_router)
+app.include_router(messages_router)

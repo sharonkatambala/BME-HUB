@@ -9,6 +9,11 @@ class ProfileResponse(BaseModel):
     full_name: str
     role_label: str
     avatar_label: str
+    university: str | None = None
+    bio: str | None = None
+    year_of_study: str | None = None
+    specialization: str | None = None
+    avatar_url: str | None = None
 
 
 class AuthMeResponse(BaseModel):
@@ -46,6 +51,17 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     chat: ChatSummary
     assistant_message: ChatMessage
+
+
+class InlineChatRequest(BaseModel):
+    """One-shot chat for the slide-over AI panel — never persisted to recents."""
+
+    history: list[ChatMessage] = Field(default_factory=list, max_length=20)
+    message: str = Field(min_length=1, max_length=6000)
+
+
+class InlineChatResponse(BaseModel):
+    content: str
 
 
 class UpdateChatRequest(BaseModel):
